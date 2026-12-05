@@ -1,8 +1,6 @@
 <?php
 // ESP32 sensor calls this: POST key=...&slot=1&status=Occupied|Available
 require __DIR__ . '/../includes/connection.php';
-include __DIR__ . '/../includes/header.php';
-include __DIR__ . '/../includes/footer.php';
 header("Content-Type: application/json");
 
 if ($_SERVER["REQUEST_METHOD"] !== "POST") { http_response_code(405); header("Allow: POST"); echo json_encode(["error" => "POST required"]); exit; }

@@ -1,34 +1,105 @@
 <?php
-session_start();
+// ---- Settings: read from Vercel environment variables; the values after ?: are the local XAMPP defaults ----
+function env($key, $default = null) {
+    $v = getenv($key);
+    if ($v === false || $v === "") { $v = $_SERVER[$key] ?? $_ENV[$key] ?? false; }
+    return ($v === false || $v === "") ? $default : $v;
+}
+
+$admin_username = "admin";
+$admin_password = env("ADMIN_PASSWORD", "admin123");   // only used if the users table is empty
+$esp32_ip  = env("ESP32_IP", "192.168.1.105");
+$esp32_key = env("ESP32_KEY", "parking123");
+$db_host = env("DB_HOST", "127.0.0.1");
+$db_port = (int)env("DB_PORT", 3306);
+$db_name = env("DB_NAME", "smart_parking");
+$db_user = env("DB_USER", "root");
+$db_pass = env("DB_PASS", "");
+$db_remote = env("DB_HOST") !== null;                  // true on Vercel (hosted database)
+
 date_default_timezone_set("Asia/Manila");
 
-// ---- Settings ----
-$admin_username = "admin";
-$admin_password = "admin123";      // only used to create the first admin account; change it after first login
-$esp32_ip  = "192.168.1.105";
-$esp32_key = "parking123";
-$db_host = "127.0.0.1"; $db_port = 3306; $db_name = "smart_parking"; $db_user = "root"; $db_pass = "";
-
-// ---- Database (MySQL via PDO; the database and tables are created automatically) ----
-function db() {
+// ---- Database connection (MySQL via PDO) ----
+function pdo_connect() {
     static $pdo = null;
-    global $db_host, $db_port, $db_name, $db_user, $db_pass, $admin_username, $admin_password;
+    global $db_host, $db_port, $db_name, $db_user, $db_pass, $db_remote;
     if ($pdo !== null) return $pdo;
-    $opt = [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC];
+    $opt = [
+        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+        PDO::MYSQL_ATTR_INIT_COMMAND => "SET time_zone = '+08:00'",
+    ];
+    if ($db_remote) {                                   // hosted databases such as TiDB Cloud require an encrypted connection
+        $ca = env("DB_SSL_CA");
+        if (!$ca) {
+            foreach (["/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/cert.pem"] as $f) {
+                if (is_readable($f)) { $ca = $f; break; }
+            }
+        }
+        $opt[PDO::MYSQL_ATTR_SSL_CA] = $ca ?: "/etc/ssl/certs/ca-certificates.crt";
+        $opt[PDO::MYSQL_ATTR_SSL_VERIFY_SERVER_CERT] = false;
+        $opt[PDO::ATTR_TIMEOUT] = 10;
+    }
     try {
         $pdo = new PDO("mysql:host=$db_host;port=$db_port;dbname=$db_name;charset=utf8mb4", $db_user, $db_pass, $opt);
     } catch (PDOException $e) {
+        if ($db_remote) throw $e;                       // on Vercel the database must already exist
         $tmp = new PDO("mysql:host=$db_host;port=$db_port;charset=utf8mb4", $db_user, $db_pass, $opt);
         $tmp->exec("CREATE DATABASE IF NOT EXISTS `$db_name` CHARACTER SET utf8mb4");
         $pdo = new PDO("mysql:host=$db_host;port=$db_port;dbname=$db_name;charset=utf8mb4", $db_user, $db_pass, $opt);
     }
+    return $pdo;
+}
+
+// ---- Sessions: Vercel keeps no files between requests, so store them in the database ----
+class DbSessionHandler implements SessionHandlerInterface {
+    #[\ReturnTypeWillChange]
+    public function open($path, $name) { return true; }
+    #[\ReturnTypeWillChange]
+    public function close() { return true; }
+    #[\ReturnTypeWillChange]
+    public function read($id) {
+        try {
+            $st = pdo_connect()->prepare("SELECT data FROM sessions WHERE id = ?");
+            $st->execute([$id]);
+            $d = $st->fetchColumn();
+            return $d === false ? "" : $d;
+        } catch (Throwable $e) { error_log($e->getMessage()); return ""; }
+    }
+    #[\ReturnTypeWillChange]
+    public function write($id, $data) {
+        try {
+            pdo_connect()->prepare("REPLACE INTO sessions (id, data, updated_at) VALUES (?,?,?)")->execute([$id, $data, time()]);
+            return true;
+        } catch (Throwable $e) { error_log($e->getMessage()); return false; }
+    }
+    #[\ReturnTypeWillChange]
+    public function destroy($id) {
+        try { pdo_connect()->prepare("DELETE FROM sessions WHERE id = ?")->execute([$id]); } catch (Throwable $e) { error_log($e->getMessage()); }
+        return true;
+    }
+    #[\ReturnTypeWillChange]
+    public function gc($max) {
+        try {
+            $st = pdo_connect()->prepare("DELETE FROM sessions WHERE updated_at < ?");
+            $st->execute([time() - $max]);
+            return $st->rowCount();
+        } catch (Throwable $e) { return 0; }
+    }
+}
+if ($db_remote) { session_set_save_handler(new DbSessionHandler(), true); }
+$https = (!empty($_SERVER["HTTPS"]) && $_SERVER["HTTPS"] !== "off") || (($_SERVER["HTTP_X_FORWARDED_PROTO"] ?? "") === "https");
+session_set_cookie_params(["lifetime" => 0, "path" => "/", "secure" => $https, "httponly" => true, "samesite" => "Lax"]);
+session_start();
+
+// ---- Tables are created automatically if missing ----
+function db() {
+    global $admin_username, $admin_password;
+    $pdo = pdo_connect();
     if (empty($_SESSION["schema_ok"])) {
         $pdo->exec("CREATE TABLE IF NOT EXISTS users (user_id INT AUTO_INCREMENT PRIMARY KEY, username VARCHAR(50) NOT NULL UNIQUE,
             password_hash VARCHAR(255) NOT NULL, role ENUM('admin','attendant') NOT NULL DEFAULT 'attendant',
             created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP)");
-        if (!$pdo->query("SHOW COLUMNS FROM users LIKE 'created_at'")->fetch()) {
-            $pdo->exec("ALTER TABLE users ADD created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP");
-        }
         $pdo->exec("CREATE TABLE IF NOT EXISTS parking_slots (slot_id TINYINT PRIMARY KEY, status ENUM('Available','Occupied') NOT NULL DEFAULT 'Available',
             updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP)");
         $pdo->exec("CREATE TABLE IF NOT EXISTS gate_state (gate_id TINYINT PRIMARY KEY, status ENUM('Open','Closed') NOT NULL DEFAULT 'Closed',
@@ -48,11 +119,11 @@ function db() {
     return $pdo;
 }
 
-// Stop with a clear message if MySQL is not running or the settings above are wrong
+// Stop with a clear message if the database cannot be reached
 try { db(); } catch (Throwable $e) {
     http_response_code(500);
     error_log($e->getMessage());
-    exit("<h2>Database unavailable</h2><p>Start MySQL (for example in XAMPP) and check the database settings at the top of connection.php.</p><p><small>Details: " . htmlspecialchars($e->getMessage()) . "</small></p>");
+    exit("<h2>Database unavailable</h2><p>Check the database settings (DB_HOST, DB_PORT, DB_NAME, DB_USER, DB_PASS).</p><p><small>Details: " . htmlspecialchars($e->getMessage()) . "</small></p>");
 }
 
 // ---- Parking slots and gate ----

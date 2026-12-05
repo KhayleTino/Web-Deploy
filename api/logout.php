@@ -1,8 +1,5 @@
-
 <?php
 require __DIR__ . '/../includes/connection.php';
-include __DIR__ . '/../includes/header.php';
-include __DIR__ . '/../includes/footer.php';
 
 if ($_SERVER["REQUEST_METHOD"] === "POST" && isset($_POST["logout"])) {
 

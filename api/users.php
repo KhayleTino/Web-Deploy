@@ -1,7 +1,5 @@
 <?php
 require __DIR__ . '/../includes/connection.php';
-include __DIR__ . '/../includes/header.php';
-include __DIR__ . '/../includes/footer.php';
 requirePermission("manage_users");
 
 function userNotice($message, $type = "success") { $_SESSION["user_message"] = $message; $_SESSION["user_message_type"] = $type; }
@@ -49,7 +47,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
 $users = loadUsers();
 $currentPage = "users";
 $pageTitle = "Users";
-include "header.php";
+include __DIR__ . '/../includes/header.php';
 ?>
 
 <section class="page-heading">
@@ -112,4 +110,4 @@ include "header.php";
     </table></div>
 </section>
 
-<?php include "footer.php"; ?>
+<?php include __DIR__ . '/../includes/footer.php'; ?>

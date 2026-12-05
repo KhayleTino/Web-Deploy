@@ -1,7 +1,5 @@
 <?php
 require __DIR__ . '/../includes/connection.php';
-include __DIR__ . '/../includes/header.php';
-include __DIR__ . '/../includes/footer.php';
 
 requirePermission("view_logs");
 
@@ -21,7 +19,7 @@ foreach ($logs as $l) { $counts[eventType($l["action"])[0]]++; }
 
 $currentPage = "logs";
 $pageTitle = "Logs";
-include "header.php";
+include __DIR__ . '/../includes/header.php';
 ?>
 
 <section class="page-heading">
@@ -91,4 +89,4 @@ include "header.php";
 })();
 </script>
 
-<?php include "footer.php"; ?>
+<?php include __DIR__ . '/../includes/footer.php'; ?>

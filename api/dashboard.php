@@ -1,7 +1,5 @@
 <?php
 require __DIR__ . '/../includes/connection.php';
-include __DIR__ . '/../includes/header.php';
-include __DIR__ . '/../includes/footer.php';
 
 $error = "";
 
@@ -30,7 +28,7 @@ if (!isset($_SESSION["logged_in"])) {
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="theme-color" content="#f6f8fc">
     <title>Sign in · ParkFlow</title>
-    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="/style.css">
 </head>
 <body class="login-page">
     <header class="login-topbar">
@@ -117,7 +115,7 @@ $occupancy = $totalSlots > 0 ? (int)round(($occupied / $totalSlots) * 100) : 0;
 $currentPage = "dashboard";
 $pageTitle = "Overview";
 
-include "header.php";
+include __DIR__ . '/../includes/header.php';
 ?>
 
 <?php
@@ -189,4 +187,4 @@ $gateOpen = getGate() === "Open";
     </table></div>
 </section>
 
-<?php include "footer.php"; ?>
+<?php include __DIR__ . '/../includes/footer.php'; ?>

@@ -1,7 +1,5 @@
 <?php
 require __DIR__ . '/../includes/connection.php';
-include __DIR__ . '/../includes/header.php';
-include __DIR__ . '/../includes/footer.php';
 requirePermission("slot_status");
 
 function slotNotice($message, $type = "success") {
@@ -50,7 +48,7 @@ $slots = getSlots();
 $available = count(array_filter($slots, static function ($s) { return $s === "Available"; }));
 $currentPage = "slots";
 $pageTitle = "Parking lots";
-include "header.php";
+include __DIR__ . '/../includes/header.php';
 ?>
 
 <section class="page-heading">
@@ -112,4 +110,4 @@ include "header.php";
     <p><strong>Sensor note</strong> Changes made here are manual until the ESP32 sensor is connected. Keep the space status in sync with what you see on site.</p>
 </section>
 
-<?php include "footer.php"; ?>
+<?php include __DIR__ . '/../includes/footer.php'; ?>

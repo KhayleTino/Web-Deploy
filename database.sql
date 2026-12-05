@@ -1,6 +1,4 @@
--- Optional: the app creates all of this automatically on first run.
-CREATE DATABASE IF NOT EXISTS smart_parking CHARACTER SET utf8mb4;
-USE smart_parking;
+
 CREATE TABLE users (user_id INT AUTO_INCREMENT PRIMARY KEY, username VARCHAR(50) NOT NULL UNIQUE,
   password_hash VARCHAR(255) NOT NULL, role ENUM('admin','attendant') NOT NULL DEFAULT 'attendant',
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP);
