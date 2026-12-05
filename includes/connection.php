@@ -17,7 +17,13 @@ $db_user = env("DB_USER", "root");
 $db_pass = env("DB_PASS", "");
 $db_remote = env("DB_HOST") !== null;                  // true on Vercel (hosted database)
 
+if ($db_remote) { ini_set("display_errors", "0"); }
 date_default_timezone_set("Asia/Manila");
+
+// PHP 8.5 renamed PDO::MYSQL_ATTR_* to Pdo\Mysql::ATTR_*; this works on old and new versions
+function mysql_attr($name) {
+    return defined("Pdo\\Mysql::ATTR_$name") ? constant("Pdo\\Mysql::ATTR_$name") : constant("PDO::MYSQL_ATTR_$name");
+}
 
 // ---- Database connection (MySQL via PDO) ----
 function pdo_connect() {
@@ -27,7 +33,7 @@ function pdo_connect() {
     $opt = [
         PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
         PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-        PDO::MYSQL_ATTR_INIT_COMMAND => "SET time_zone = '+08:00'",
+        mysql_attr("INIT_COMMAND") => "SET time_zone = '+08:00'",
     ];
     if ($db_remote) {                                   // hosted databases such as TiDB Cloud require an encrypted connection
         $ca = env("DB_SSL_CA");
@@ -36,8 +42,8 @@ function pdo_connect() {
                 if (is_readable($f)) { $ca = $f; break; }
             }
         }
-        $opt[PDO::MYSQL_ATTR_SSL_CA] = $ca ?: "/etc/ssl/certs/ca-certificates.crt";
-        $opt[PDO::MYSQL_ATTR_SSL_VERIFY_SERVER_CERT] = false;
+        $opt[mysql_attr("SSL_CA")] = $ca ?: "/etc/ssl/certs/ca-certificates.crt";
+        $opt[mysql_attr("SSL_VERIFY_SERVER_CERT")] = false;
         $opt[PDO::ATTR_TIMEOUT] = 10;
     }
     try {
@@ -123,7 +129,11 @@ function db() {
 try { db(); } catch (Throwable $e) {
     http_response_code(500);
     error_log($e->getMessage());
-    exit("<h2>Database unavailable</h2><p>Check the database settings (DB_HOST, DB_PORT, DB_NAME, DB_USER, DB_PASS).</p><p><small>Details: " . htmlspecialchars($e->getMessage()) . "</small></p>");
+    global $db_host, $db_port, $db_name, $db_remote;
+    exit("<h2>Database unavailable</h2><p>Check the database settings (DB_HOST, DB_PORT, DB_NAME, DB_USER, DB_PASS).</p>"
+        . "<p><small>Trying: " . htmlspecialchars($db_host) . ":" . (int)$db_port . " / database " . htmlspecialchars($db_name)
+        . " (" . ($db_remote ? "Vercel variables found" : "Vercel variables NOT found, using local defaults") . ")</small></p>"
+        . "<p><small>Details: " . htmlspecialchars($e->getMessage()) . "</small></p>");
 }
 
 // ---- Parking slots and gate ----
