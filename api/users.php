@@ -1,5 +1,7 @@
 <?php
-require_once "connection.php";
+require __DIR__ . '/../includes/connection.php';
+include __DIR__ . '/../includes/header.php';
+include __DIR__ . '/../includes/footer.php';
 requirePermission("manage_users");
 
 function userNotice($message, $type = "success") { $_SESSION["user_message"] = $message; $_SESSION["user_message_type"] = $type; }

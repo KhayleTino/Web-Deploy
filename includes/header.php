@@ -13,7 +13,7 @@ $activeClass = static function ($page) use ($currentPage) {
     <meta name="theme-color" content="#f6f8fc">
     <title><?php echo htmlspecialchars($pageTitle); ?> · ParkFlow</title>
     <meta name="csrf" content="<?php echo htmlspecialchars($_SESSION["token"]); ?>">
-    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="/style.css">
 </head>
 <body>
 <header class="topbar">

@@ -1,6 +1,8 @@
 <?php
 // JSON endpoint used by app.js for live updates and no-reload actions
-require_once "connection.php";
+require __DIR__ . '/../includes/connection.php';
+include __DIR__ . '/../includes/header.php';
+include __DIR__ . '/../includes/footer.php';
 header("Content-Type: application/json");
 
 $row = isset($_SESSION["username"]) ? userByName($_SESSION["username"]) : null;
