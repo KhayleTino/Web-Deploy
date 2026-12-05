@@ -1,0 +1,174 @@
+<?php
+session_start();
+date_default_timezone_set("Asia/Manila");
+
+// ---- Settings ----
+$admin_username = "admin";
+$admin_password = "admin123";      // only used to create the first admin account; change it after first login
+$esp32_ip  = "192.168.1.105";
+$esp32_key = "parking123";
+$db_host = "127.0.0.1"; $db_port = 3306; $db_name = "smart_parking"; $db_user = "root"; $db_pass = "";
+
+// ---- Database (MySQL via PDO; the database and tables are created automatically) ----
+function db() {
+    static $pdo = null;
+    global $db_host, $db_port, $db_name, $db_user, $db_pass, $admin_username, $admin_password;
+    if ($pdo !== null) return $pdo;
+    $opt = [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC];
+    try {
+        $pdo = new PDO("mysql:host=$db_host;port=$db_port;dbname=$db_name;charset=utf8mb4", $db_user, $db_pass, $opt);
+    } catch (PDOException $e) {
+        $tmp = new PDO("mysql:host=$db_host;port=$db_port;charset=utf8mb4", $db_user, $db_pass, $opt);
+        $tmp->exec("CREATE DATABASE IF NOT EXISTS `$db_name` CHARACTER SET utf8mb4");
+        $pdo = new PDO("mysql:host=$db_host;port=$db_port;dbname=$db_name;charset=utf8mb4", $db_user, $db_pass, $opt);
+    }
+    if (empty($_SESSION["schema_ok"])) {
+        $pdo->exec("CREATE TABLE IF NOT EXISTS users (user_id INT AUTO_INCREMENT PRIMARY KEY, username VARCHAR(50) NOT NULL UNIQUE,
+            password_hash VARCHAR(255) NOT NULL, role ENUM('admin','attendant') NOT NULL DEFAULT 'attendant',
+            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP)");
+        if (!$pdo->query("SHOW COLUMNS FROM users LIKE 'created_at'")->fetch()) {
+            $pdo->exec("ALTER TABLE users ADD created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP");
+        }
+        $pdo->exec("CREATE TABLE IF NOT EXISTS parking_slots (slot_id TINYINT PRIMARY KEY, status ENUM('Available','Occupied') NOT NULL DEFAULT 'Available',
+            updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP)");
+        $pdo->exec("CREATE TABLE IF NOT EXISTS gate_state (gate_id TINYINT PRIMARY KEY, status ENUM('Open','Closed') NOT NULL DEFAULT 'Closed',
+            updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP)");
+        $pdo->exec("CREATE TABLE IF NOT EXISTS activity_logs (log_id INT AUTO_INCREMENT PRIMARY KEY, location VARCHAR(50) NOT NULL,
+            action VARCHAR(100) NOT NULL, actor VARCHAR(50) NOT NULL, logged_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, INDEX(logged_at))");
+        if (!$pdo->query("SELECT 1 FROM users LIMIT 1")->fetch()) {
+            $pdo->prepare("INSERT INTO users (username, password_hash, role) VALUES (?,?, 'admin')")
+                ->execute([$admin_username, password_hash($admin_password, PASSWORD_DEFAULT)]);
+        }
+        if (!$pdo->query("SELECT 1 FROM parking_slots LIMIT 1")->fetch()) {
+            $pdo->exec("INSERT INTO parking_slots (slot_id, status) VALUES (1,'Occupied'),(2,'Available')");
+        }
+        $pdo->exec("INSERT IGNORE INTO gate_state (gate_id, status) VALUES (1,'Closed')");
+        $_SESSION["schema_ok"] = true;
+    }
+    return $pdo;
+}
+
+// Stop with a clear message if MySQL is not running or the settings above are wrong
+try { db(); } catch (Throwable $e) {
+    http_response_code(500);
+    error_log($e->getMessage());
+    exit("<h2>Database unavailable</h2><p>Start MySQL (for example in XAMPP) and check the database settings at the top of connection.php.</p><p><small>Details: " . htmlspecialchars($e->getMessage()) . "</small></p>");
+}
+
+// ---- Parking slots and gate ----
+function getSlots()  { return db()->query("SELECT slot_id, status FROM parking_slots ORDER BY slot_id")->fetchAll(PDO::FETCH_KEY_PAIR); }
+function setSlot($id, $status) { db()->prepare("UPDATE parking_slots SET status=? WHERE slot_id=?")->execute([$status, (int)$id]); }
+function addSlot() {
+    $id = (int)db()->query("SELECT COALESCE(MAX(slot_id),0)+1 FROM parking_slots")->fetchColumn();
+    db()->prepare("INSERT INTO parking_slots (slot_id, status) VALUES (?, 'Available')")->execute([$id]);
+    return $id;
+}
+function removeSlot($id) { db()->prepare("DELETE FROM parking_slots WHERE slot_id=?")->execute([(int)$id]); }
+function getGate()   { return db()->query("SELECT status FROM gate_state WHERE gate_id=1")->fetchColumn() ?: "Closed"; }
+function setGate($s) { db()->prepare("UPDATE gate_state SET status=? WHERE gate_id=1")->execute([$s]); }
+
+// ---- Activity log (latest 50 kept) ----
+function recordActivity($action, $location, $actor) {
+    try {
+        db()->prepare("INSERT INTO activity_logs (location, action, actor) VALUES (?,?,?)")->execute([$location, $action, $actor]);
+        db()->exec("DELETE FROM activity_logs WHERE log_id NOT IN (SELECT log_id FROM (SELECT log_id FROM activity_logs ORDER BY log_id DESC LIMIT 50) t)");
+    } catch (PDOException $e) {
+        throw new RuntimeException("Unable to save the activity log.");
+    }
+}
+
+function readActivityLogs() {
+    try {
+        return db()->query("SELECT DATE_FORMAT(logged_at,'%b %d, %Y %h:%i %p') AS time, location AS slot, action, actor
+            FROM (SELECT * FROM activity_logs ORDER BY log_id DESC LIMIT 50) t ORDER BY log_id ASC")->fetchAll();
+    } catch (PDOException $e) {
+        throw new RuntimeException("Unable to read the activity log.");
+    }
+}
+
+// ---- Accounts and roles (RBAC) ----
+// admin: everything. attendant: gate control and parking-slot status only (plus read-only logs).
+const ROLE_PERMISSIONS = [
+    "admin"     => ["gate", "slot_status", "view_logs", "manage_slots", "manage_users"],
+    "attendant" => ["gate", "slot_status", "view_logs"]
+];
+
+function loadUsers() {
+    $users = [];
+    foreach (db()->query("SELECT username, role, DATE_FORMAT(created_at,'%b %d, %Y') AS created FROM users ORDER BY role, username") as $r) {
+        $users[$r["username"]] = ["role" => $r["role"], "created" => $r["created"]];
+    }
+    return $users;
+}
+function userByName($name) {
+    $st = db()->prepare("SELECT username, role FROM users WHERE username=?");
+    $st->execute([$name]);
+    return $st->fetch() ?: null;
+}
+function addUser($name, $password, $role) {
+    db()->prepare("INSERT INTO users (username, password_hash, role) VALUES (?,?,?)")
+        ->execute([$name, password_hash($password, PASSWORD_DEFAULT), $role]);
+}
+function removeUser($name) { db()->prepare("DELETE FROM users WHERE username=?")->execute([$name]); }
+
+// Hashed passwords + lockout after 5 wrong tries (60 seconds). Returns the account or false.
+function verifyLogin($username, $password) {
+    if (($_SESSION["lock_until"] ?? 0) > time()) return false;
+    $st = db()->prepare("SELECT username, password_hash, role FROM users WHERE username=?");
+    $st->execute([$username]);
+    $row = $st->fetch();
+    if ($row && password_verify($password, $row["password_hash"])) {
+        $_SESSION["failed_logins"] = 0;
+        return ["username" => $row["username"], "role" => $row["role"]];
+    }
+    $_SESSION["failed_logins"] = ($_SESSION["failed_logins"] ?? 0) + 1;
+    if ($_SESSION["failed_logins"] >= 5) { $_SESSION["lock_until"] = time() + 60; $_SESSION["failed_logins"] = 0; }
+    return false;
+}
+
+function can($permission) {
+    return in_array($permission, ROLE_PERMISSIONS[$_SESSION["role"] ?? ""] ?? [], true);
+}
+
+function requireLogin() {
+    $row = isset($_SESSION["username"]) ? userByName($_SESSION["username"]) : null;
+    if (!isset($_SESSION["logged_in"]) || $row === null) {
+        $_SESSION = [];
+        header("Location: dashboard.php");
+        exit;
+    }
+    $_SESSION["role"] = $row["role"]; // role changes and removals take effect immediately
+}
+
+function requirePermission($permission) {
+    requireLogin();
+    if (!can($permission)) {
+        http_response_code(403);
+        $_SESSION["flash"] = "You do not have permission to do that.";
+        header("Location: dashboard.php");
+        exit;
+    }
+}
+
+// CSRF token
+if (!isset($_SESSION["token"])) {
+    $_SESSION["token"] = bin2hex(random_bytes(32));
+}
+function checkToken() {
+    if (!hash_equals($_SESSION["token"], $_POST["token"] ?? "")) {
+        http_response_code(400);
+        exit("Invalid request. Refresh the page and try again.");
+    }
+}
+
+// ESP32 gate control function
+function controlGate($command) {
+    global $esp32_ip, $esp32_key;
+    if (!in_array($command, ["open", "close"], true)) return false;
+    $url = "http://" . $esp32_ip . "/gate/" . $command . "?key=" . urlencode($esp32_key);
+    $context = stream_context_create(["http" => ["timeout" => 3, "ignore_errors" => true]]);
+    $response = @file_get_contents($url, false, $context);
+    if ($response === false) return false;
+    return strpos($http_response_header[0] ?? "", "200") !== false;
+}
+?>

@@ -1,0 +1,12 @@
+-- Optional: the app creates all of this automatically on first run.
+CREATE DATABASE IF NOT EXISTS smart_parking CHARACTER SET utf8mb4;
+USE smart_parking;
+CREATE TABLE users (user_id INT AUTO_INCREMENT PRIMARY KEY, username VARCHAR(50) NOT NULL UNIQUE,
+  password_hash VARCHAR(255) NOT NULL, role ENUM('admin','attendant') NOT NULL DEFAULT 'attendant',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE parking_slots (slot_id TINYINT PRIMARY KEY, status ENUM('Available','Occupied') NOT NULL DEFAULT 'Available',
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP);
+CREATE TABLE gate_state (gate_id TINYINT PRIMARY KEY, status ENUM('Open','Closed') NOT NULL DEFAULT 'Closed',
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP);
+CREATE TABLE activity_logs (log_id INT AUTO_INCREMENT PRIMARY KEY, location VARCHAR(50) NOT NULL, action VARCHAR(100) NOT NULL,
+  actor VARCHAR(50) NOT NULL, logged_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, INDEX(logged_at));
